@@ -24,14 +24,19 @@ export default function POSPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
   const [payment, setPayment] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [cardHolderName, setCardHolderName] = useState('');
+  const [cardNumber, setCardNumber] = useState('');
+  const [cardIssuingBank, setCardIssuingBank] = useState('');
 
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
 
   const queryParams = new URLSearchParams();
   queryParams.append('page', page.toString());
-  queryParams.append('limit', '10');
+  queryParams.append('limit', limit.toString());
   queryParams.append('sortBy', 'name');
   queryParams.append('sortOrder', 'asc');
   if (debouncedSearchQuery) {
@@ -47,6 +52,9 @@ export default function POSPage() {
   const subtotal = cart.reduce((sum, item) => sum + item.subtotal, 0);
   const total = subtotal;
   const change = parseFloat(payment || '0') - total;
+
+  const isCardInvalid = paymentMethod === 'CARD' && (!cardHolderName || !cardNumber || !cardIssuingBank);
+  const isCashInvalid = paymentMethod === 'CASH' && change < 0;
 
   const addToCart = useCallback((product: any) => {
     const existing = cart.find((item) => item.productId === product.id);
@@ -127,10 +135,17 @@ export default function POSPage() {
       toast.error('Keranjang kosong');
       return;
     }
-    if (parseFloat(payment) < total) {
-      toast.error('Pembayaran kurang');
+
+    if (paymentMethod === 'CASH' && parseFloat(payment) < total) {
+      toast.error('Pembayaran tunai kurang');
       return;
     }
+
+    if (paymentMethod === 'CARD' && (!cardHolderName || !cardNumber || !cardIssuingBank)) {
+      toast.error('Lengkapi semua detail kartu');
+      return;
+    }
+
     setIsProcessing(true);
     try {
       const res = await fetch('/api/transactions', {
@@ -139,8 +154,12 @@ export default function POSPage() {
         body: JSON.stringify({
           items: cart.map((item) => ({ productId: item.productId, quantity: item.quantity, price: item.price, subtotal: item.subtotal })),
           totalAmount: total,
-          paymentAmount: parseFloat(payment),
-          changeAmount: change,
+          paymentAmount: paymentMethod === 'CARD' ? total : parseFloat(payment),
+          changeAmount: paymentMethod === 'CARD' ? 0 : change,
+          paymentMethod,
+          cardHolderName,
+          cardNumber,
+          cardIssuingBank,
           discount: 0,
           tax: 0,
         }),
@@ -150,6 +169,10 @@ export default function POSPage() {
         toast.success(`Transaksi berhasil! Invoice: ${transaction.invoiceNumber}`);
         setCart([]);
         setPayment('');
+        setPaymentMethod('CASH');
+        setCardHolderName('');
+        setCardNumber('');
+        setCardIssuingBank('');
       } else {
         toast.error('Transaksi gagal');
       }
@@ -158,6 +181,11 @@ export default function POSPage() {
     } finally {
       setIsProcessing(false);
     }
+  };
+
+  const handleLimitChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    setLimit(Number(e.target.value));
+    setPage(1);
   };
 
   return (
@@ -232,10 +260,24 @@ export default function POSPage() {
         </div>
 
         {productsData && productsData.totalPages > 1 && (
-          <div className="flex justify-center items-center gap-4 p-4 mt-4 bg-white rounded-2xl shadow-md border border-gray-100">
-            <button onClick={() => setPage(p => p - 1)} disabled={page <= 1} className="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300 disabled:opacity-50">Sebelumnya</button>
-            <span>Halaman {productsData.page} dari {productsData.totalPages}</span>
-            <button onClick={() => setPage(p => p + 1)} disabled={page >= productsData.totalPages} className="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300 disabled:opacity-50">Berikutnya</button>
+          <div className="flex justify-between items-center gap-4 p-4 mt-4 bg-white rounded-2xl shadow-md border border-gray-100">
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-gray-700">Item per hal:</span>
+              <select
+                value={limit}
+                onChange={handleLimitChange}
+                className="px-2 py-1 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={40}>40</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setPage(p => p - 1)} disabled={page <= 1} className="px-3 py-2 bg-gray-200 rounded-lg hover:bg-gray-300 disabled:opacity-50 text-sm">Sebelumnya</button>
+              <span className="text-sm font-medium">Halaman {productsData.page} dari {productsData.totalPages}</span>
+              <button onClick={() => setPage(p => p + 1)} disabled={page >= productsData.totalPages} className="px-3 py-2 bg-gray-200 rounded-lg hover:bg-gray-300 disabled:opacity-50 text-sm">Berikutnya</button>
+            </div>
           </div>
         )}
       </div>
@@ -279,26 +321,47 @@ export default function POSPage() {
             <span>TOTAL</span>
             <span>Rp {total.toLocaleString('id-ID')}</span>
           </div>
-          <div className="relative">
-            <FaMoneyBillWave className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="number"
-              value={payment}
-              onChange={(e) => setPayment(e.target.value)}
-              min="0"
-              placeholder="Jumlah bayar"
-              className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-lg font-semibold focus:ring-2 focus:ring-blue-500"
-            />
+
+          {/* Payment Method */}
+          <div>
+            <label className="block text-sm font-semibold text-gray-700 mb-2">Metode Pembayaran</label>
+            <div className="flex gap-3">
+              <button onClick={() => setPaymentMethod('CASH')} className={`flex-1 py-2.5 rounded-lg border-2 transition-all ${paymentMethod === 'CASH' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}>Tunai</button>
+              <button onClick={() => setPaymentMethod('CARD')} className={`flex-1 py-2.5 rounded-lg border-2 transition-all ${paymentMethod === 'CARD' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}>Kartu</button>
+            </div>
           </div>
-          {payment && (
-            <div className="flex justify-between text-lg font-semibold">
-              <span>Kembalian</span>
-              <span className={change >= 0 ? 'text-green-600' : 'text-red-600'}>Rp {Math.max(0, change).toLocaleString('id-ID')}</span>
+
+          {paymentMethod === 'CASH' ? (
+            <>
+              <div className="relative">
+                <FaMoneyBillWave className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  type="number"
+                  value={payment}
+                  onChange={(e) => setPayment(e.target.value)}
+                  min="0"
+                  placeholder="Jumlah bayar"
+                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-lg font-semibold focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              {payment && (
+                <div className="flex justify-between text-lg font-semibold">
+                  <span>Kembalian</span>
+                  <span className={change >= 0 ? 'text-green-600' : 'text-red-600'}>Rp {Math.max(0, change).toLocaleString('id-ID')}</span>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="space-y-3 animate-fade-in">
+              <input type="text" value={cardHolderName} onChange={(e) => setCardHolderName(e.target.value)} placeholder="Nama Pemegang Kartu" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500" required />
+              <input type="text" value={cardNumber} onChange={(e) => setCardNumber(e.target.value)} placeholder="Nomor Kartu" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500" required />
+              <input type="text" value={cardIssuingBank} onChange={(e) => setCardIssuingBank(e.target.value)} placeholder="Bank Penerbit" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500" required />
             </div>
           )}
+
           <button
             onClick={handleCheckout}
-            disabled={cart.length === 0 || isProcessing || change < 0}
+            disabled={cart.length === 0 || isProcessing || isCashInvalid || isCardInvalid}
             className="w-full bg-gradient-to-r from-green-500 to-emerald-600 text-white py-4 rounded-xl text-lg font-bold hover:from-green-600 hover:to-emerald-700 transition-all shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isProcessing ? 'MEMPROSES...' : 'BAYAR'}

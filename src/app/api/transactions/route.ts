@@ -46,6 +46,48 @@ export async function POST(request: NextRequest) {
 
     const data = await request.json();
 
+    // Basic payload validation
+    if (!Array.isArray(data.items) || data.items.length === 0) {
+      return NextResponse.json({ error: 'Items tidak boleh kosong' }, { status: 400 });
+    }
+
+    const paymentMethod: 'CASH' | 'CARD' = (data.paymentMethod || 'CASH').toUpperCase();
+    const normalizedItems = data.items.map((item: any) => {
+      const quantity = Number.parseInt(item.quantity as any, 10) || 0;
+      const price = Number(item.price) || 0;
+      const discount = Number(item.discount) || 0;
+      const subtotal = Number.isFinite(item.subtotal) ? Number(item.subtotal) : price * quantity - discount;
+      return {
+        productId: String(item.productId),
+        quantity,
+        price,
+        discount,
+        subtotal,
+      };
+    });
+
+    const totalAmount = normalizedItems.reduce((sum: number, it: any) => sum + (Number(it.subtotal) || 0), 0);
+
+    // Derive payment values on the server to avoid client mismatch
+    let paymentAmount = 0;
+    let changeAmount = 0;
+
+    if (paymentMethod === 'CARD') {
+      // For card, full amount is charged and no change is expected
+      paymentAmount = totalAmount;
+      changeAmount = 0;
+
+      if (!data.cardHolderName || !data.cardNumber || !data.cardIssuingBank) {
+        return NextResponse.json({ error: 'Detail kartu wajib diisi' }, { status: 400 });
+      }
+    } else {
+      paymentAmount = Number(data.paymentAmount) || 0;
+      changeAmount = paymentAmount - totalAmount;
+      if (paymentAmount < totalAmount) {
+        return NextResponse.json({ error: 'Pembayaran tunai kurang' }, { status: 400 });
+      }
+    }
+
     // Generate invoice number
     const today = new Date();
     const dateStr = today.toISOString().slice(0, 10).replace(/-/g, '');
@@ -65,20 +107,24 @@ export async function POST(request: NextRequest) {
         data: {
           invoiceNumber,
           userId: session.user.id,
-          totalAmount: parseFloat(data.totalAmount),
-          paymentAmount: parseFloat(data.paymentAmount),
-          changeAmount: parseFloat(data.changeAmount),
-          discount: parseFloat(data.discount) || 0,
-          tax: parseFloat(data.tax) || 0,
+          totalAmount,
+          paymentAmount,
+          changeAmount,
+          paymentMethod,
+          cardHolderName: paymentMethod === 'CARD' ? (data.cardHolderName || null) : null,
+          cardNumber: paymentMethod === 'CARD' ? (data.cardNumber || null) : null,
+          cardIssuingBank: paymentMethod === 'CARD' ? (data.cardIssuingBank || null) : null,
+          discount: Number(data.discount) || 0,
+          tax: Number(data.tax) || 0,
           status: 'COMPLETED',
           notes: data.notes || null,
           items: {
-            create: data.items.map((item: any) => ({
+            create: normalizedItems.map((item: any) => ({
               productId: item.productId,
-              quantity: parseInt(item.quantity),
-              price: parseFloat(item.price),
-              discount: parseFloat(item.discount) || 0,
-              subtotal: parseFloat(item.subtotal),
+              quantity: item.quantity,
+              price: item.price,
+              discount: item.discount,
+              subtotal: item.subtotal,
             })),
           },
         },
@@ -88,10 +134,10 @@ export async function POST(request: NextRequest) {
       });
 
       // Update product stocks
-      for (const item of data.items) {
+      for (const item of normalizedItems) {
         await tx.product.update({
           where: { id: item.productId },
-          data: { stock: { decrement: parseInt(item.quantity) } },
+          data: { stock: { decrement: item.quantity } },
         });
       }
 

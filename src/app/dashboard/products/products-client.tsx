@@ -1,9 +1,5 @@
 'use client';
 
-'use client';
-
-'use client';
-
 import { useState, useEffect } from 'react';
 import useSWR from 'swr';
 import { FaPlus, FaEdit, FaTrash, FaSearch, FaTimes, FaUpload, FaCheck, FaImage, FaSave, FaTrashAlt, FaFilter, FaTag, FaChevronLeft, FaChevronRight } from 'react-icons/fa';
@@ -83,7 +79,19 @@ export default function ProductsClientPage() {
     const draft = localStorage.getItem('productDraft');
     if (draft && !editingId) {
       const parsedDraft = JSON.parse(draft);
-      setFormData(parsedDraft);
+      setFormData({
+        name: parsedDraft.name || '',
+        barcode: parsedDraft.barcode || '',
+        sku: parsedDraft.sku || '',
+        description: parsedDraft.description || '',
+        price: parsedDraft.price || '',
+        cost: parsedDraft.cost || '',
+        stock: parsedDraft.stock || '0',
+        minStock: parsedDraft.minStock || '0',
+        unit: parsedDraft.unit || 'pcs',
+        categoryId: parsedDraft.categoryId || '',
+        image: parsedDraft.image || '',
+      });
       setImagePreview(parsedDraft.image || '');
     }
   }, [editingId]);
@@ -98,7 +106,19 @@ export default function ProductsClientPage() {
     const draft = localStorage.getItem('productDraft');
     if (draft) {
       const parsedDraft = JSON.parse(draft);
-      setFormData(parsedDraft);
+      setFormData({
+        name: parsedDraft.name || '',
+        barcode: parsedDraft.barcode || '',
+        sku: parsedDraft.sku || '',
+        description: parsedDraft.description || '',
+        price: parsedDraft.price || '',
+        cost: parsedDraft.cost || '',
+        stock: parsedDraft.stock || '0',
+        minStock: parsedDraft.minStock || '0',
+        unit: parsedDraft.unit || 'pcs',
+        categoryId: parsedDraft.categoryId || '',
+        image: parsedDraft.image || '',
+      });
       setImagePreview(parsedDraft.image || '');
     } else {
       setFormData(initialForm);
@@ -110,15 +130,15 @@ export default function ProductsClientPage() {
 
   const openEditModal = (product: any) => {
     setFormData({
-      name: product.name,
+      name: product.name || '',
       barcode: product.barcode || '',
       sku: product.sku || '',
       description: product.description || '',
-      price: product.price.toString(),
-      cost: product.cost.toString(),
-      stock: product.stock.toString(),
-      minStock: product.minStock.toString(),
-      unit: product.unit,
+      price: product.price?.toString() || '',
+      cost: product.cost?.toString() || '',
+      stock: product.stock?.toString() || '0',
+      minStock: product.minStock?.toString() || '0',
+      unit: product.unit || 'pcs',
       categoryId: product.categoryId || '',
       image: product.image || '',
     });
@@ -516,7 +536,6 @@ export default function ProductsClientPage() {
         )}
       </div>
 
-      {/* Add/Edit Product Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto animate-scale-in">

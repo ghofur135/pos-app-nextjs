@@ -103,6 +103,10 @@ model Transaction {
   totalAmount     Float
   paymentAmount   Float
   changeAmount    Float
+  paymentMethod   String            @default("CASH") // CASH or CARD
+  cardHolderName  String?
+  cardNumber      String?
+  cardIssuingBank String?
   discount        Float             @default(0)
   tax             Float             @default(0)
   status          String @default("COMPLETED")
