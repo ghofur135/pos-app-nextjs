@@ -16,6 +16,8 @@ export async function GET(request: NextRequest) {
     const categoryId = searchParams.get('categoryId');
     const page = parseInt(searchParams.get('page') || '1');
     const limit = parseInt(searchParams.get('limit') || '10');
+    const sortBy = searchParams.get('sortBy') || 'createdAt';
+    const sortOrder = searchParams.get('sortOrder') || 'desc';
     const skip = (page - 1) * limit;
 
     const where: any = {
@@ -34,11 +36,13 @@ export async function GET(request: NextRequest) {
       where.categoryId = categoryId;
     }
 
+    const orderBy = { [sortBy]: sortOrder };
+
     const [products, total] = await Promise.all([
       prisma.product.findMany({
         where,
         include: { category: true },
-        orderBy: { createdAt: 'desc' },
+        orderBy,
         skip,
         take: limit,
       }),
@@ -78,6 +82,7 @@ export async function POST(request: NextRequest) {
         stock: parseInt(data.stock) || 0,
         minStock: parseInt(data.minStock) || 0,
         unit: data.unit || 'pcs',
+        image: data.image || null,
         categoryId: data.categoryId || null,
         isActive: true,
       },

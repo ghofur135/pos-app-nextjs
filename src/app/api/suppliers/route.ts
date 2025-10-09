@@ -13,6 +13,9 @@ export async function GET(request: NextRequest) {
 
     const searchParams = request.nextUrl.searchParams;
     const search = searchParams.get('search') || '';
+    const page = parseInt(searchParams.get('page') || '1');
+    const limit = parseInt(searchParams.get('limit') || '10');
+    const skip = (page - 1) * limit;
 
     const where: any = {};
 
@@ -24,12 +27,22 @@ export async function GET(request: NextRequest) {
       ];
     }
 
-    const suppliers = await prisma.supplier.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-    });
+    const [suppliers, total] = await Promise.all([
+      prisma.supplier.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      prisma.supplier.count({ where }),
+    ]);
 
-    return NextResponse.json(suppliers);
+    return NextResponse.json({
+      suppliers,
+      total,
+      page,
+      totalPages: Math.ceil(total / limit),
+    });
   } catch (error) {
     console.error('Get suppliers error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -53,6 +66,7 @@ export async function POST(request: NextRequest) {
         phone: data.phone || null,
         email: data.email || null,
         description: data.description || null,
+        logo: data.logo || null,
       },
     });
 

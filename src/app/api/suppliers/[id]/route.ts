@@ -52,6 +52,7 @@ export async function PUT(
         phone: data.phone || null,
         email: data.email || null,
         description: data.description || null,
+        logo: data.logo || null,
       },
     });
 

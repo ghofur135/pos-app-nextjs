@@ -56,6 +56,7 @@ export async function PUT(
         cost: parseFloat(data.cost),
         minStock: parseInt(data.minStock) || 0,
         unit: data.unit || 'pcs',
+        image: data.image || null,
         categoryId: data.categoryId || null,
         isActive: data.isActive !== undefined ? data.isActive : true,
       },

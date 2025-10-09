@@ -6,33 +6,21 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
-enum UserRole {
-  ADMIN
-  OPERATOR
-  KASIR
-}
-
-enum StockMutationType {
-  IN
-  OUT
-}
-
-enum TransactionStatus {
-  PENDING
-  COMPLETED
-  CANCELLED
-}
+// SQLite doesn't support enums, using String instead
+// UserRole: ADMIN, OPERATOR, KASIR
+// StockMutationType: IN, OUT
+// TransactionStatus: PENDING, COMPLETED, CANCELLED
 
 model User {
   id        String   @id @default(cuid())
   email     String   @unique
   name      String
   password  String
-  role      UserRole @default(KASIR)
+  role      String @default("KASIR")
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -74,6 +62,7 @@ model Supplier {
   address     String?
   phone       String?
   email       String?
+  logo        String?
   description String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -116,7 +105,7 @@ model Transaction {
   changeAmount    Float
   discount        Float             @default(0)
   tax             Float             @default(0)
-  status          TransactionStatus @default(COMPLETED)
+  status          String @default("COMPLETED")
   notes           String?
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
@@ -145,7 +134,7 @@ model TransactionItem {
 model StockMutation {
   id          String              @id @default(cuid())
   productId   String
-  type        StockMutationType
+  type        String
   quantity    Int
   userId      String
   supplierId  String?

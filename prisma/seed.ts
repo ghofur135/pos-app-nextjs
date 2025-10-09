@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { hash } from 'bcryptjs';
+import { faker } from '@faker-js/faker';
 
 const prisma = new PrismaClient();
 
@@ -210,6 +211,36 @@ async function main() {
   ]);
 
   console.log('✅ Products created');
+
+  // Create 100 random products
+  console.log('📦 Creating 100 random products...');
+  const randomProducts = [];
+  for (let i = 0; i < 100; i++) {
+    const productName = faker.commerce.productName();
+    const price = parseFloat(faker.commerce.price({ min: 10000, max: 500000 }));
+    const cost = price * 0.8; // 80% of price
+    const stock = faker.number.int({ min: 20, max: 200 });
+
+    randomProducts.push({
+      name: productName,
+      barcode: faker.string.numeric(13),
+      sku: `SKU-${faker.string.alphanumeric(8).toUpperCase()}`,
+      description: faker.commerce.productDescription(),
+      price: price,
+      cost: cost,
+      stock: stock,
+      minStock: 10,
+      unit: 'pcs',
+      categoryId: categories[faker.number.int({ min: 0, max: categories.length - 1 })].id,
+    });
+  }
+
+  await prisma.product.createMany({
+    data: randomProducts,
+  });
+
+  console.log('✅ 100 random products created');
+
 
   console.log('\n✨ Seed completed successfully!');
   console.log('\n📋 Login credentials:');

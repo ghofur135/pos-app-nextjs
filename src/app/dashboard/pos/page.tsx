@@ -1,74 +1,54 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { FaBarcode, FaTrash, FaShoppingCart } from 'react-icons/fa';
+import { useState, useEffect, useCallback } from 'react';
+import useSWR from 'swr';
+import { FaBarcode, FaTrash, FaShoppingCart, FaSearch, FaPlus, FaMinus, FaMoneyBillWave, FaFilter } from 'react-icons/fa';
 import toast from 'react-hot-toast';
-import { Html5QrcodeScanner } from 'html5-qrcode';
+import Image from 'next/image';
+import { useDebounce } from '@uidotdev/usehooks';
+
+const fetcher = (url: string) => fetch(url).then((res) => res.json());
 
 interface CartItem {
   productId: string;
   name: string;
   price: number;
+  stock: number;
+  image: string | null;
   quantity: number;
   subtotal: number;
 }
 
 export default function POSPage() {
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [barcode, setBarcode] = useState('');
-  const [discount, setDiscount] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [page, setPage] = useState(1);
   const [payment, setPayment] = useState('');
-  const [showScanner, setShowScanner] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
 
+  const debouncedSearchQuery = useDebounce(searchQuery, 300);
+
+  const queryParams = new URLSearchParams();
+  queryParams.append('page', page.toString());
+  queryParams.append('limit', '10');
+  queryParams.append('sortBy', 'name');
+  queryParams.append('sortOrder', 'asc');
+  if (debouncedSearchQuery) {
+    queryParams.append('search', debouncedSearchQuery);
+  }
+  if (categoryFilter) {
+    queryParams.append('categoryId', categoryFilter);
+  }
+
+  const { data: productsData, isLoading } = useSWR(`/api/products?${queryParams.toString()}`, fetcher);
+  const { data: categoriesData } = useSWR('/api/categories', fetcher);
+
   const subtotal = cart.reduce((sum, item) => sum + item.subtotal, 0);
-  const total = subtotal - discount;
+  const total = subtotal;
   const change = parseFloat(payment || '0') - total;
 
-  useEffect(() => {
-    if (showScanner) {
-      const scanner = new Html5QrcodeScanner(
-        'qr-reader',
-        { fps: 10, qrbox: { width: 250, height: 250 } },
-        false
-      );
-
-      scanner.render(
-        (decodedText) => {
-          setBarcode(decodedText);
-          handleSearchProduct(decodedText);
-          scanner.clear();
-          setShowScanner(false);
-        },
-        (error) => {
-          // Ignore errors
-        }
-      );
-
-      return () => {
-        scanner.clear();
-      };
-    }
-  }, [showScanner]);
-
-  const handleSearchProduct = async (searchBarcode: string) => {
-    try {
-      const res = await fetch(`/api/products?search=${searchBarcode}&limit=1`);
-      const data = await res.json();
-
-      if (data.products && data.products.length > 0) {
-        const product = data.products[0];
-        addToCart(product);
-        setBarcode('');
-      } else {
-        toast.error('Produk tidak ditemukan');
-      }
-    } catch (error) {
-      toast.error('Gagal mencari produk');
-    }
-  };
-
-  const addToCart = (product: any) => {
+  const addToCart = useCallback((product: any) => {
     const existing = cart.find((item) => item.productId === product.id);
 
     if (existing) {
@@ -79,11 +59,7 @@ export default function POSPage() {
       setCart(
         cart.map((item) =>
           item.productId === product.id
-            ? {
-                ...item,
-                quantity: item.quantity + 1,
-                subtotal: (item.quantity + 1) * item.price,
-              }
+            ? { ...item, quantity: item.quantity + 1, subtotal: (item.quantity + 1) * item.price }
             : item
         )
       );
@@ -98,17 +74,38 @@ export default function POSPage() {
           productId: product.id,
           name: product.name,
           price: product.price,
+          stock: product.stock,
+          image: product.image,
           quantity: 1,
           subtotal: product.price,
         },
       ]);
     }
     toast.success(`${product.name} ditambahkan`);
-  };
+  }, [cart]);
+
+  // Auto-add to cart on successful scan (single search result that is likely a barcode)
+  useEffect(() => {
+    const isBarcode = /^[0-9]{8,}$/.test(debouncedSearchQuery);
+
+    if (isBarcode && productsData?.products?.length === 1) {
+      const product = productsData.products[0];
+      addToCart(product);
+      setSearchQuery(''); // Clear search query after adding
+    }
+  }, [debouncedSearchQuery, productsData, addToCart]);
 
   const updateQuantity = (productId: string, quantity: number) => {
+    const itemInCart = cart.find(item => item.productId === productId);
+    if (!itemInCart) return;
+
     if (quantity < 1) {
       removeFromCart(productId);
+      return;
+    }
+
+    if (quantity > itemInCart.stock) {
+      toast.error('Stok tidak mencukupi');
       return;
     }
 
@@ -130,45 +127,29 @@ export default function POSPage() {
       toast.error('Keranjang kosong');
       return;
     }
-
     if (parseFloat(payment) < total) {
       toast.error('Pembayaran kurang');
       return;
     }
-
     setIsProcessing(true);
-
     try {
       const res = await fetch('/api/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: cart.map((item) => ({
-            productId: item.productId,
-            quantity: item.quantity,
-            price: item.price,
-            discount: 0,
-            subtotal: item.subtotal,
-          })),
+          items: cart.map((item) => ({ productId: item.productId, quantity: item.quantity, price: item.price, subtotal: item.subtotal })),
           totalAmount: total,
           paymentAmount: parseFloat(payment),
           changeAmount: change,
-          discount,
+          discount: 0,
           tax: 0,
         }),
       });
-
       if (res.ok) {
         const transaction = await res.json();
         toast.success(`Transaksi berhasil! Invoice: ${transaction.invoiceNumber}`);
-        
-        // Reset
         setCart([]);
-        setDiscount(0);
         setPayment('');
-        
-        // Print receipt (optional)
-        printReceipt(transaction);
       } else {
         toast.error('Transaksi gagal');
       }
@@ -179,216 +160,150 @@ export default function POSPage() {
     }
   };
 
-  const printReceipt = (transaction: any) => {
-    const printWindow = window.open('', '', 'width=300,height=600');
-    if (!printWindow) return;
-
-    const receiptHTML = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Struk - ${transaction.invoiceNumber}</title>
-        <style>
-          body { font-family: monospace; font-size: 12px; margin: 20px; }
-          .header { text-align: center; margin-bottom: 10px; }
-          .divider { border-top: 1px dashed #000; margin: 10px 0; }
-          .row { display: flex; justify-content: space-between; margin: 5px 0; }
-          .total { font-weight: bold; font-size: 14px; }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <h2>POS SYSTEM</h2>
-          <p>${transaction.invoiceNumber}</p>
-          <p>${new Date(transaction.createdAt).toLocaleString('id-ID')}</p>
-        </div>
-        <div class="divider"></div>
-        ${transaction.items.map((item: any) => `
-          <div class="row">
-            <span>${item.product.name} x${item.quantity}</span>
-            <span>Rp ${item.subtotal.toLocaleString('id-ID')}</span>
-          </div>
-        `).join('')}
-        <div class="divider"></div>
-        <div class="row">
-          <span>Subtotal:</span>
-          <span>Rp ${transaction.totalAmount.toLocaleString('id-ID')}</span>
-        </div>
-        <div class="row total">
-          <span>TOTAL:</span>
-          <span>Rp ${transaction.totalAmount.toLocaleString('id-ID')}</span>
-        </div>
-        <div class="row">
-          <span>Bayar:</span>
-          <span>Rp ${transaction.paymentAmount.toLocaleString('id-ID')}</span>
-        </div>
-        <div class="row">
-          <span>Kembali:</span>
-          <span>Rp ${transaction.changeAmount.toLocaleString('id-ID')}</span>
-        </div>
-        <div class="divider"></div>
-        <div class="header">
-          <p>Terima Kasih!</p>
-        </div>
-        <script>window.print(); window.close();</script>
-      </body>
-      </html>
-    `;
-
-    printWindow.document.write(receiptHTML);
-    printWindow.document.close();
-  };
-
   return (
-    <div className="h-full flex flex-col lg:flex-row gap-4">
-      {/* Left: Products & Cart */}
-      <div className="flex-1 space-y-4">
-        {/* Barcode Scanner */}
-        <div className="bg-white rounded-lg shadow p-4">
-          <div className="flex gap-2">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 h-[calc(100vh-100px)]">
+      {/* Left: Products Grid */}
+      <div className="lg:col-span-7 flex flex-col">
+        <div className="bg-white rounded-2xl shadow-md p-4 border border-gray-100 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="relative">
+            <FaSearch className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              value={barcode}
-              onChange={(e) => setBarcode(e.target.value)}
-              onKeyPress={(e) => {
-                if (e.key === 'Enter') {
-                  handleSearchProduct(barcode);
-                }
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
               }}
-              placeholder="Scan atau ketik barcode/nama produk..."
-              className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              placeholder="Scan atau ketik nama produk..."
+              className="w-full pl-12 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all text-gray-900"
             />
-            <button
-              onClick={() => setShowScanner(!showScanner)}
-              className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors"
-            >
-              <FaBarcode size={20} />
-            </button>
           </div>
+          <div className="relative">
+            <FaFilter className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" />
+            <select
+              value={categoryFilter}
+              onChange={(e) => {
+                setCategoryFilter(e.target.value);
+                setPage(1);
+              }}
+              className="w-full pl-12 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all text-gray-900 appearance-none bg-white cursor-pointer"
+            >
+              <option value="">Semua Kategori</option>
+              {categoriesData?.categories?.map((cat: any) => (
+                <option key={cat.id} value={cat.id}>{cat.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
 
-          {showScanner && (
-            <div className="mt-4">
-              <div id="qr-reader" className="w-full"></div>
-              <button
-                onClick={() => setShowScanner(false)}
-                className="mt-2 w-full px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300"
-              >
-                Tutup Scanner
-              </button>
+        <div className="flex-1 mt-4 overflow-y-auto pr-2">
+          {isLoading ? (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+              {Array.from({ length: 10 }).map((_, i) => (
+                <div key={i} className="bg-white rounded-2xl shadow-md border border-gray-100 p-3 animate-pulse">
+                  <div className="w-full h-24 bg-gray-200 rounded-lg"></div>
+                  <div className="mt-2 h-4 bg-gray-200 rounded w-3/4"></div>
+                  <div className="mt-1 h-6 bg-gray-200 rounded w-1/2"></div>
+                </div>
+              ))}
             </div>
+          ) : productsData?.products?.length > 0 ? (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+              {productsData.products.map((product: any) => (
+                <div key={product.id} onClick={() => addToCart(product)} className="bg-white rounded-2xl shadow-md border border-gray-100 p-3 cursor-pointer hover:shadow-xl hover:scale-105 transition-all group">
+                  <div className="relative w-full h-24 rounded-lg overflow-hidden bg-gray-100">
+                    {product.image ? (
+                      <Image src={product.image} alt={product.name} fill className="object-cover" />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-gray-200">
+                        <FaShoppingCart className="text-gray-400 text-3xl" />
+                      </div>
+                    )}
+                    <div className="absolute top-1 right-1 bg-green-600 text-white text-xs font-bold px-2 py-1 rounded-full">Stok: {product.stock}</div>
+                  </div>
+                  <h3 className="mt-2 font-semibold text-gray-800 text-sm truncate group-hover:text-blue-600">{product.name}</h3>
+                  <p className="text-lg font-bold text-gray-900">Rp {product.price.toLocaleString('id-ID')}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-center py-16 text-gray-500">Tidak ada produk ditemukan.</div>
           )}
         </div>
 
-        {/* Cart */}
-        <div className="bg-white rounded-lg shadow flex-1 flex flex-col">
-          <div className="p-4 border-b">
-            <h2 className="text-lg font-semibold flex items-center gap-2">
-              <FaShoppingCart /> Keranjang ({cart.length})
-            </h2>
+        {productsData && productsData.totalPages > 1 && (
+          <div className="flex justify-center items-center gap-4 p-4 mt-4 bg-white rounded-2xl shadow-md border border-gray-100">
+            <button onClick={() => setPage(p => p - 1)} disabled={page <= 1} className="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300 disabled:opacity-50">Sebelumnya</button>
+            <span>Halaman {productsData.page} dari {productsData.totalPages}</span>
+            <button onClick={() => setPage(p => p + 1)} disabled={page >= productsData.totalPages} className="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300 disabled:opacity-50">Berikutnya</button>
           </div>
-
-          <div className="flex-1 overflow-y-auto p-4 space-y-2">
-            {cart.length === 0 ? (
-              <p className="text-center text-gray-500 py-8">Keranjang kosong</p>
-            ) : (
-              cart.map((item) => (
-                <div
-                  key={item.productId}
-                  className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg"
-                >
-                  <div className="flex-1">
-                    <div className="font-medium">{item.name}</div>
-                    <div className="text-sm text-gray-600">
-                      Rp {item.price.toLocaleString('id-ID')}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => updateQuantity(item.productId, item.quantity - 1)}
-                      className="w-8 h-8 bg-gray-200 rounded hover:bg-gray-300"
-                    >
-                      -
-                    </button>
-                    <span className="w-12 text-center">{item.quantity}</span>
-                    <button
-                      onClick={() => updateQuantity(item.productId, item.quantity + 1)}
-                      className="w-8 h-8 bg-gray-200 rounded hover:bg-gray-300"
-                    >
-                      +
-                    </button>
-                  </div>
-                  <div className="w-24 text-right font-medium">
-                    Rp {item.subtotal.toLocaleString('id-ID')}
-                  </div>
-                  <button
-                    onClick={() => removeFromCart(item.productId)}
-                    className="p-2 text-red-600 hover:bg-red-50 rounded"
-                  >
-                    <FaTrash />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Right: Checkout */}
-      <div className="w-full lg:w-96 bg-white rounded-lg shadow p-6 space-y-4">
-        <h2 className="text-xl font-bold">Pembayaran</h2>
+      {/* Right: Cart & Checkout */}
+      <div className="lg:col-span-5 bg-white rounded-2xl shadow-md border border-gray-100 flex flex-col h-full">
+        <div className="p-4 border-b-2 border-gray-100">
+          <h2 className="text-2xl font-bold text-gray-900 flex items-center gap-3"><FaShoppingCart /> Keranjang</h2>
+        </div>
+        
+        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {cart.length === 0 ? (
+            <div className="text-center py-16 text-gray-500">Keranjang masih kosong</div>
+          ) : (
+            cart.map((item) => (
+              <div key={item.productId} className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl">
+                <div className="relative w-16 h-16 rounded-lg overflow-hidden bg-gray-100 flex-shrink-0">
+                  {item.image ? <Image src={item.image} alt={item.name} fill className="object-cover" /> : <FaShoppingCart className="text-gray-400 text-2xl m-auto" />}
+                </div>
+                <div className="flex-1">
+                  <div className="font-semibold text-gray-800">{item.name}</div>
+                  <div className="text-sm text-blue-600 font-bold">Rp {item.price.toLocaleString('id-ID')}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => updateQuantity(item.productId, item.quantity - 1)} className="w-8 h-8 bg-gray-200 rounded-full hover:bg-gray-300 font-bold">-</button>
+                  <span className="w-10 text-center font-semibold">{item.quantity}</span>
+                  <button onClick={() => updateQuantity(item.productId, item.quantity + 1)} className="w-8 h-8 bg-gray-200 rounded-full hover:bg-gray-300 font-bold">+</button>
+                </div>
+                <button onClick={() => removeFromCart(item.productId)} className="p-2 text-red-500 hover:bg-red-100 rounded-full"><FaTrash /></button>
+              </div>
+            ))
+          )}
+        </div>
 
-        <div className="space-y-3">
-          <div className="flex justify-between text-gray-700">
-            <span>Subtotal:</span>
+        <div className="p-4 border-t-2 border-gray-100 space-y-4 bg-slate-50 rounded-b-2xl">
+          <div className="flex justify-between text-lg font-semibold text-gray-800">
+            <span>Subtotal</span>
             <span>Rp {subtotal.toLocaleString('id-ID')}</span>
           </div>
-
-          <div>
-            <label className="block text-sm text-gray-600 mb-1">Diskon:</label>
-            <input
-              type="number"
-              value={discount}
-              onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
-              min="0"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-            />
+          <div className="flex justify-between text-2xl font-bold text-blue-600">
+            <span>TOTAL</span>
+            <span>Rp {total.toLocaleString('id-ID')}</span>
           </div>
-
-          <div className="pt-2 border-t">
-            <div className="flex justify-between text-xl font-bold">
-              <span>TOTAL:</span>
-              <span>Rp {total.toLocaleString('id-ID')}</span>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm text-gray-600 mb-1">Jumlah Bayar:</label>
+          <div className="relative">
+            <FaMoneyBillWave className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="number"
               value={payment}
               onChange={(e) => setPayment(e.target.value)}
               min="0"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-lg font-semibold"
+              placeholder="Jumlah bayar"
+              className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-lg font-semibold focus:ring-2 focus:ring-blue-500"
             />
           </div>
-
           {payment && (
-            <div className="flex justify-between text-lg">
-              <span>Kembalian:</span>
-              <span className={change >= 0 ? 'text-green-600' : 'text-red-600'}>
-                Rp {Math.max(0, change).toLocaleString('id-ID')}
-              </span>
+            <div className="flex justify-between text-lg font-semibold">
+              <span>Kembalian</span>
+              <span className={change >= 0 ? 'text-green-600' : 'text-red-600'}>Rp {Math.max(0, change).toLocaleString('id-ID')}</span>
             </div>
           )}
+          <button
+            onClick={handleCheckout}
+            disabled={cart.length === 0 || isProcessing || change < 0}
+            className="w-full bg-gradient-to-r from-green-500 to-emerald-600 text-white py-4 rounded-xl text-lg font-bold hover:from-green-600 hover:to-emerald-700 transition-all shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isProcessing ? 'MEMPROSES...' : 'BAYAR'}
+          </button>
         </div>
-
-        <button
-          onClick={handleCheckout}
-          disabled={cart.length === 0 || isProcessing || change < 0}
-          className="w-full bg-primary-600 text-white py-3 rounded-lg hover:bg-primary-700 transition-colors font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isProcessing ? 'Memproses...' : 'BAYAR'}
-        </button>
       </div>
     </div>
   );
